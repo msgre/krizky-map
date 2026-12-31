@@ -132,12 +132,13 @@ class MapPlugin:
         self._photos_base_url: str = ""
         self._detail_path: str | None = None
         self._detail_template: jinja2.Template | None = None
+        self._path_env = jinja2.Environment()
 
     def _set_detail_path(self, path: str | None) -> None:
         """Compile the path template once, it is rendered for every record on every map."""
         if path != self._detail_path:
             self._detail_path = path
-            self._detail_template = jinja2.Environment().from_string(path) if path else None
+            self._detail_template = self._path_env.from_string(path) if path else None
 
     def _detail_url(self, record: dict) -> str | None:
         """Return the address of the record's detail page.
@@ -147,7 +148,8 @@ class MapPlugin:
         if self._detail_template is None:
             return None
         try:
-            url = self._detail_template.render(record=record)
+            # Core adds the leading slash too when it writes the page.
+            url = "/" + self._detail_template.render(record=record).lstrip("/")
         except jinja2.UndefinedError as exc:
             _log.warning(
                 "Path '%s' of the detail page can use only `record` for links in maps: %s",
@@ -166,6 +168,8 @@ class MapPlugin:
     def prepare_jinja2_environment(self, env, config, config_dir):
         """Insert plugin templates and expose map_config to templates."""
         self._config_dir = Path(config_dir) if config_dir else None
+        # Page paths may use filters from core (md, mdtext).
+        self._path_env.filters.update(env.filters)
         register_plugin_templates(env, _PLUGIN_TEMPLATES)
         map_cfg = config.get("site", {}).get("map", {}) or {}
         # krizky-photos base URL — needed for panel thumbnail composition.

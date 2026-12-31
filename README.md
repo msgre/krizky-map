@@ -206,7 +206,8 @@ Když je stránka pod plugin `krizky-filters`, mapa se automaticky napojí na je
 - **Side panel** v `map_full` = thumbnail + název + kategorie + odkaz. Na mobilu se panel scrolluje do view.
 - **Odkaz na místo v mapě** (jen `map_full`, `focus_from_url: true`): `<a href="{{ page_urls.mapa }}?id={{ record.slug }}&zoom=15">Zobrazit na velké mapě</a>`.
 - **Locate button** (jen `map_full`) = `navigator.geolocation` s markerem přesnosti.
-- **Filter integration**: mapa poslouchá `krizky-filters:update`, filtruje své features podle `slug`. Nezávislé — funguje i bez filter pluginu.
+- **Filter integration**: mapa poslouchá `krizky-filters:update`, filtruje své features podle `slug`. Nezávislé — funguje i bez filter pluginu. Stav, který filtry zveřejnily dřív, než se mapa spustila, si přečte z `window.krizkyFilters.lastUpdate`.
+- **Sloupec `slug`** je pro propojení nutný. Bez něj mapa na filtry nereaguje a `?id=` žádné místo nenajde, mapa i popup jinak fungují. `slug` musí být i ve `filters.fields` stránky.
 
 ## Výstupní assety
 

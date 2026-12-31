@@ -2,7 +2,9 @@
 
 import json
 
+import jinja2
 import pytest
+from krizky.markdown import mdtext_filter
 
 from krizky_map.plugin import MapPlugin, _label_field, _panel_config, _resolve_tile
 
@@ -559,6 +561,8 @@ def test_geojson_keeps_directories(tmp_path, html_path, expected):
         ("/{{ record.slug }}.html", None),
         ("/hotel/{{ record.slug }}/", "/hotel/aqua/"),
         ("/{{ record.id }}.html", "/7.html"),
+        ("hotel/{{ record.slug }}/", "/hotel/aqua/"),
+        ("{{ record.slug }}.html", None),
     ],
 )
 def test_detail_url_in_geojson(tmp_path, path, expected):
@@ -568,6 +572,18 @@ def test_detail_url_in_geojson(tmp_path, path, expected):
         config["site"]["pages"] = {"hotel": {"detail": True, "path": path}}
     _write(tmp_path, "/x.html", config, {"slug": "aqua", "id": 7})
     assert _props(tmp_path, "x.geojson").get("_url") == expected
+
+
+def test_detail_url_may_use_filters_from_core(tmp_path):
+    env = jinja2.Environment(loader=jinja2.ChoiceLoader([jinja2.DictLoader({})]))
+    env.filters["mdtext"] = mdtext_filter  # core does this before it calls the plugins
+    config = _config()
+    path = "/{{ record.title | mdtext }}.html"
+    config["site"]["pages"] = {"hotel": {"detail": True, "path": path}}
+    plugin = MapPlugin()
+    plugin.prepare_jinja2_environment(env=env, config=config, config_dir=tmp_path)
+    _write(tmp_path, "/x.html", config, {"slug": "a", "title": "**aqua**"}, plugin=plugin)
+    assert _props(tmp_path, "x.geojson")["_url"] == "/aqua.html"
 
 
 def test_detail_url_with_unsupported_path_warns_once(tmp_path, caplog):

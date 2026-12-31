@@ -5,8 +5,9 @@
  *   list   — fetch geojson, cluster, popup with name + category + detail link.
  *   full   — fetch geojson, cluster, side panel, optional locate button.
  *
- * Bez cross-plugin závislosti — filter integration je opt-in (listen na
- * `krizky-filters:update`); pokud filter není přítomen, mapa zobrazí vše.
+ * Bez cross-plugin závislosti — filter integration je opt-in (událost
+ * `krizky-filters:update` a poslední stav ve `window.krizkyFilters`); pokud
+ * filter není přítomen, mapa zobrazí vše.
  */
 /* global L */
 (function () {
@@ -18,6 +19,7 @@
     fetchFirst,
     focusFromQuery,
     placeFromProps,
+    watchFilters,
   };
 
   document.querySelectorAll('[data-map-mode]').forEach(init);
@@ -92,6 +94,16 @@
     };
   }
 
+  // Call `onUpdate` with every state of krizky-filters, including the one published
+  // before this script started. Older versions of krizky-filters send only the event.
+  function watchFilters(onUpdate) {
+    document.addEventListener('krizky-filters:update', (e) => onUpdate(e.detail || {}));
+    const { lastUpdate } = globalThis.krizkyFilters || {};
+    if (lastUpdate) {
+      onUpdate(lastUpdate);
+    }
+  }
+
   // Load JSON from the first URL that has it; rejects with the last error.
   function fetchFirst(urls) {
     return fetch(urls[0])
@@ -152,8 +164,8 @@
     shield.innerHTML = '<span class="k-map-shield-hint">Klepněte pro ovládání mapy</span>';
     shield.addEventListener('click', (e) => {
       e.stopPropagation();
-      handlers.forEach((h) => h.enable());
       shield.remove();
+      handlers.forEach((h) => h.enable());
     });
     map.getContainer().appendChild(shield);
   }
@@ -231,19 +243,17 @@
       activeMarker = null;
     }
 
-    // Filter integration: listener must be registered BEFORE fetch so that
-    // an early event from krizky-filters (initial URL state) is captured even
-    // when its JSON loads faster than ours. We queue the last event until
-    // markers exist, then apply it.
+    // Filter integration: the first state (initial URL) may come before our geojson.
+    // We keep the last one until markers exist, then apply it.
     // No prototype: a slug from the URL may be `constructor` or `__proto__`.
     const slugToMarker = Object.create(null);
     const slugToProps = Object.create(null);
     const allSlugs = [];
     let markersReady = false;
-    let pendingEvent = null;
+    let pendingUpdate = null;
 
-    function applyEvent(e) {
-      const recs = (e.detail && e.detail.filteredRecords) || [];
+    function applyUpdate(update) {
+      const recs = update.filteredRecords || [];
       const visible = Object.create(null);
       recs.forEach((r) => {
         if (r && r.slug) {
@@ -275,11 +285,11 @@
       }
     }
 
-    document.addEventListener('krizky-filters:update', (e) => {
+    watchFilters((update) => {
       if (markersReady) {
-        applyEvent(e);
+        applyUpdate(update);
       } else {
-        pendingEvent = e;
+        pendingUpdate = update;
       } // Only the latest one matters — filter re-computes on every change.
     });
 
@@ -344,9 +354,9 @@
           );
         }
         markersReady = true;
-        if (pendingEvent) {
-          applyEvent(pendingEvent);
-          pendingEvent = null;
+        if (pendingUpdate) {
+          applyUpdate(pendingUpdate);
+          pendingUpdate = null;
         }
         const focus =
           panelHooks && cfg.focus_from_url ? focusFromQuery(window.location.search) : null;
