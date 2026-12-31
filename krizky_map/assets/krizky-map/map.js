@@ -403,7 +403,7 @@
       hooks.hint.hidden = true;
     }
     if (window.matchMedia('(pointer:coarse)').matches && hooks.panel) {
-      hooks.panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      hooks.panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }
 
