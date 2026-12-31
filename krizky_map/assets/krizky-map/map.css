@@ -82,6 +82,29 @@
   }
 }
 
+/* — touch shield (site.map.touch_shield) — */
+.k-map-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 1001; /* just above Leaflet controls (1000) */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: rgba(34, 30, 28, 0.12);
+  cursor: pointer;
+}
+.k-map-shield-hint {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(34, 30, 28, 0.78);
+  color: #fff;
+  font-size: 0.88rem;
+  font-family: inherit;
+}
+
 /* — noscript fallback — */
 .krizky-map-noscript {
   padding: var(--s5, 20px);

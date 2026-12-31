@@ -13,7 +13,7 @@
   'use strict';
 
   // Functions without DOM access, exposed for unit tests (tests/js).
-  globalThis.krizkyMapPure = { srcCandidates, fetchFirst };
+  globalThis.krizkyMapPure = { srcCandidates, fetchFirst, focusFromQuery };
 
   document.querySelectorAll('[data-map-mode]').forEach(init);
 
@@ -66,6 +66,16 @@
     return stems.map((s) => `/maps/${s}.geojson`);
   }
 
+  // Place to open from the page query: `?id=<slug>&zoom=15` → { slug, zoom }.
+  function focusFromQuery(search) {
+    const params = new URLSearchParams(search);
+    const slug = params.get('id');
+    if (!slug) {
+      return null;
+    }
+    return { slug, zoom: parseInt(params.get('zoom'), 10) || 16 };
+  }
+
   // Load JSON from the first URL that has it; rejects with the last error.
   function fetchFirst(urls) {
     return fetch(urls[0])
@@ -106,6 +116,30 @@
 
     const marker = L.marker([lat, lng], { icon: buildIcon(cfg.markers, category) }).addTo(map);
     marker.bindPopup(popupHtml({ nazev: name, subtitle }, cfg, { link: false }));
+    addTouchShield(map, cfg);
+  }
+
+  // On touch screens a map inside a page swallows the scroll gesture. The shield
+  // lets the page scroll and hands control to the map on tap (opt-in).
+  function addTouchShield(map, cfg) {
+    if (!cfg.touch_shield || !window.matchMedia('(pointer:coarse)').matches) {
+      return;
+    }
+    // Leaflet sets `touch-action: none` for active handlers, that would block
+    // scrolling even over the shield.
+    const handlers = [map.dragging, map.touchZoom].filter(Boolean);
+    handlers.forEach((h) => h.disable());
+
+    const shield = document.createElement('button');
+    shield.type = 'button';
+    shield.className = 'k-map-shield';
+    shield.innerHTML = '<span class="k-map-shield-hint">Klepněte pro ovládání mapy</span>';
+    shield.addEventListener('click', (e) => {
+      e.stopPropagation();
+      handlers.forEach((h) => h.enable());
+      shield.remove();
+    });
+    map.getContainer().appendChild(shield);
   }
 
   // ------------------------------------------------------------------
@@ -145,6 +179,10 @@
     const layerGroup = wantCluster ? L.markerClusterGroup(clusterOpts(cfg)) : L.layerGroup();
     map.addLayer(layerGroup);
 
+    if (mode === 'list') {
+      addTouchShield(map, cfg);
+    }
+
     // Full-mode side panel (optional).
     const panelHooks = mode === 'full' ? findPanelHooks(el) : null;
     if (panelHooks && panelHooks.locateBtn) {
@@ -182,6 +220,7 @@
     // when its JSON loads faster than ours. We queue the last event until
     // markers exist, then apply it.
     const slugToMarker = {};
+    const slugToProps = {};
     const allSlugs = [];
     let markersReady = false;
     let pendingEvent = null;
@@ -201,6 +240,21 @@
       // Optional: re-fit the map on filter update (skip when 0 visible markers).
       if (cfg.fit_on_filter) {
         fitVisible(map, slugToMarker, visible, cfg);
+      }
+    }
+
+    // Zoom to one place and open it in the panel, as if its marker was clicked.
+    function focusMarker(focus) {
+      const m = slugToMarker[focus.slug];
+      const show = () => {
+        setActive(m);
+        fillPanel(panelHooks, slugToProps[focus.slug], cfg);
+      };
+      map.setView(m.getLatLng(), Math.min(focus.zoom, map.getMaxZoom()), { animate: false });
+      if (wantCluster) {
+        layerGroup.zoomToShowLayer(m, show); // the marker may still be inside a cluster
+      } else {
+        show();
       }
     }
 
@@ -249,6 +303,7 @@
           layerGroup.addLayer(m);
           if (slug) {
             slugToMarker[slug] = m;
+            slugToProps[slug] = props;
             allSlugs.push(slug);
           }
         });
@@ -275,6 +330,11 @@
         if (pendingEvent) {
           applyEvent(pendingEvent);
           pendingEvent = null;
+        }
+        const focus =
+          panelHooks && cfg.focus_from_url ? focusFromQuery(window.location.search) : null;
+        if (focus && slugToMarker[focus.slug]) {
+          focusMarker(focus);
         }
       })
       .catch((e) => {

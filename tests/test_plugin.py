@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from krizky_map.plugin import MapPlugin, _label_field, _panel_config, _resolve_tile
 
 # ---------------------------------------------------------------------------
@@ -367,6 +369,14 @@ def test_scroll_wheel_zoom_coerces_falsy_to_bool():
     plugin = MapPlugin()
     assert plugin._runtime_map_config({"scroll_wheel_zoom": 0})["scroll_wheel_zoom"] is False
     assert plugin._runtime_map_config({"scroll_wheel_zoom": ""})["scroll_wheel_zoom"] is False
+
+
+@pytest.mark.parametrize("key", ["touch_shield", "focus_from_url"])
+def test_opt_in_flags(key):
+    """Bez zapnutí v configu se stávající weby nezmění."""
+    plugin = MapPlugin()
+    assert plugin._runtime_map_config({})[key] is False
+    assert plugin._runtime_map_config({key: True})[key] is True
 
 
 def test_fit_padding_default_symmetric():

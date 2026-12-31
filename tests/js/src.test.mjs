@@ -4,7 +4,7 @@ import test from 'node:test';
 // map.js je IIFE, bez elementů [data-map-mode] jen vystaví čisté funkce.
 globalThis.document = { querySelectorAll: () => [] };
 await import('../../krizky_map/assets/krizky-map/map.js');
-const { srcCandidates, fetchFirst } = globalThis.krizkyMapPure;
+const { srcCandidates, fetchFirst, focusFromQuery } = globalThis.krizkyMapPure;
 
 test('srcCandidates', () => {
   const cases = [
@@ -47,4 +47,15 @@ test('fetchFirst vrátí první existující soubor', async () => {
 test('fetchFirst skončí chybou, když neexistuje žádný', async () => {
   stubFetch({});
   await assert.rejects(fetchFirst(['/a', '/b']), /HTTP 404/);
+});
+
+test('focusFromQuery', () => {
+  assert.deepEqual(focusFromQuery('?id=kriz-u-cesty-0a1b2c&zoom=15'), {
+    slug: 'kriz-u-cesty-0a1b2c',
+    zoom: 15,
+  });
+  assert.deepEqual(focusFromQuery('?id=kaple'), { slug: 'kaple', zoom: 16 });
+  assert.deepEqual(focusFromQuery('?zoom=abc&id=kaple'), { slug: 'kaple', zoom: 16 });
+  assert.equal(focusFromQuery(''), null);
+  assert.equal(focusFromQuery('?id=&zoom=15'), null);
 });

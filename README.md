@@ -99,6 +99,15 @@ site:
     # nebo dvojklikem. map_detail má zoom kolečkem vypnutý vždy.
     scroll_wheel_zoom: true
 
+    # Volitelné: na dotykových obrazovkách překryje map_list a map_detail vrstva
+    # „Klepněte pro ovládání mapy“ (default false). Do klepnutí jde přes mapu
+    # rolovat stránku, bez vrstvy gesto zachytí mapa.
+    touch_shield: false
+
+    # Volitelné: map_full přiblíží místo z adresy a otevře ho v panelu (default false).
+    # Tvar: /mapa.html?id=<slug>&zoom=15. Bez zoom se použije 16, neznámé id se ignoruje.
+    focus_from_url: false
+
     # Padding v pixelech pro fitBounds — CSS shorthand: [top, right, bottom, left].
     # Asymetrické hodnoty posouvají obsah v mapě (např. [30, 30, 120, 30] posune
     # obsah nahoru, hodí se když má viewport dole nějaké UI). Default symetrický.
@@ -188,6 +197,7 @@ Když je stránka pod plugin `krizky-filters`, mapa se automaticky napojí na je
 - **Cluster ikony** jsou barevně sladěny s `markers.color`, 3 velikosti podle počtu (`<10`, `<50`, `>=50`).
 - **Popup** v `map_detail` = název + kategorie. V `map_list` navíc odkaz „Otevřít detail".
 - **Side panel** v `map_full` = thumbnail + název + kategorie + odkaz. Na mobilu se panel scrolluje do view.
+- **Odkaz na místo v mapě** (jen `map_full`, `focus_from_url: true`): `<a href="{{ page_urls.mapa }}?id={{ record.slug }}&zoom=15">Zobrazit na velké mapě</a>`.
 - **Locate button** (jen `map_full`) = `navigator.geolocation` s markerem přesnosti.
 - **Filter integration**: mapa poslouchá `krizky-filters:update`, filtruje své features podle `slug`. Nezávislé — funguje i bez filter pluginu.
 

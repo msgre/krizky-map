@@ -217,6 +217,11 @@ class MapPlugin:
             # Zoom kolečkem myši v map_list a map_full. False = kolečko scrolluje
             # stránku (mapa ve výpisu ho pak nezachytí). map_detail ho má vždy vypnutý.
             "scroll_wheel_zoom": bool(map_cfg.get("scroll_wheel_zoom", True)),
+            # map_list + map_detail on touch screens: page scrolls over the map until
+            # the visitor taps it.
+            "touch_shield": bool(map_cfg.get("touch_shield", False)),
+            # map_full opens the place from the query string: ?id=<slug>&zoom=15.
+            "focus_from_url": bool(map_cfg.get("focus_from_url", False)),
             "popup": {
                 # Column shown under the title in popup bubbles (list / detail modes).
                 # Typically the place location — more useful than category when the
