@@ -2,8 +2,9 @@
 
 import logging
 import shutil
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
+import jinja2
 from krizky.hooks import hookimpl
 from krizky.plugin_helpers import (
     register_plugin_templates,
@@ -12,6 +13,7 @@ from krizky.plugin_helpers import (
 )
 
 from krizky_map.geojson import (
+    DEFAULT_FIELDS,
     DEFAULT_LAT_FIELD,
     DEFAULT_LNG_FIELD,
     bounds_from_feature_collection,
@@ -106,8 +108,12 @@ def _label_field(markers_cfg: dict) -> str | None:
     return cf
 
 
-def _stem_from_html_path(html_path: str) -> str:
-    return PurePosixPath(html_path.lstrip("/")).stem
+def _detail_page_path(config: dict) -> str | None:
+    """Return the path template of the first page with ``detail: true``."""
+    for page_cfg in (config.get("site", {}).get("pages") or {}).values():
+        if page_cfg.get("detail"):
+            return page_cfg.get("path")
+    return None
 
 
 class MapPlugin:
@@ -118,12 +124,39 @@ class MapPlugin:
     - inject_head: preconnect + Leaflet CSS + map.css for pages with `map:` cfg
     - inject_body_end: Leaflet JS + markercluster JS + map.js for pages with `map:` cfg
     - copy_plugin_assets: recreates <output>/krizky-map/ (map.js, map.css, mask, overlays)
-    - after_page_written: generates <output>/maps/<stem>.geojson for non-detail pages
+    - after_page_written: generates <output>/maps/<page path>.geojson for non-detail pages
     """
 
     def __init__(self) -> None:
         self._config_dir: Path | None = None
         self._photos_base_url: str = ""
+        self._detail_path: str | None = None
+        self._detail_template: jinja2.Template | None = None
+
+    def _set_detail_path(self, path: str | None) -> None:
+        """Compile the path template once, it is rendered for every record on every map."""
+        if path != self._detail_path:
+            self._detail_path = path
+            self._detail_template = jinja2.Environment().from_string(path) if path else None
+
+    def _detail_url(self, record: dict) -> str | None:
+        """Return the address of the record's detail page.
+
+        None stands for the default /<slug>.html, which map.js builds from the slug.
+        """
+        if self._detail_template is None:
+            return None
+        try:
+            url = self._detail_template.render(record=record)
+        except jinja2.UndefinedError as exc:
+            _log.warning(
+                "Path '%s' of the detail page can use only `record` for links in maps: %s",
+                self._detail_path,
+                exc,
+            )
+            self._detail_template = None
+            return None
+        return None if url == f"/{record.get('slug')}.html" else url
 
     # ------------------------------------------------------------------
     # prepare_jinja2_environment
@@ -152,6 +185,12 @@ class MapPlugin:
             return bounds_from_feature_collection(fc)
 
         env.globals["map_bounds"] = _map_bounds
+        # Column names for map_detail; not a part of map_config, JS doesn't need them.
+        env.globals["map_fields"] = {
+            "lat": _lat_field,
+            "lng": _lng_field,
+            "name": markers_cfg.get("name_field"),
+        }
 
     def _runtime_map_config(self, map_cfg: dict) -> dict:
         """Config shape exposed to templates as ``map_config``.
@@ -181,6 +220,8 @@ class MapPlugin:
                 "category_label_field": _label_field(markers),
                 "icon_prefix": markers.get("icon_prefix", ""),
                 "fallback_icon": markers.get("fallback_icon", ""),
+                # Only when configured; JS falls back to name/nazev and location/umisteni.
+                **{k: markers[k] for k in ("name_field", "location_field") if markers.get(k)},
             },
             "cluster": {
                 "max_radius": cluster.get("max_radius", 50),
@@ -300,6 +341,7 @@ class MapPlugin:
         lat_field = page_map.get("lat_field") or markers_cfg.get("lat_field") or DEFAULT_LAT_FIELD
         lng_field = page_map.get("lng_field") or markers_cfg.get("lng_field") or DEFAULT_LNG_FIELD
         # Auto-include fields that the plugin references implicitly:
+        # - name_field / location_field: for popup and panel
         # - category_field / label_field: for marker icon + display name
         # - popup.subtitle_field: for popup subtitle in list/full mode
         # - panel.thumbnail_field: for map_full panel photo composition
@@ -307,15 +349,23 @@ class MapPlugin:
         label_field = _label_field(markers_cfg)
         subtitle_field = popup_cfg.get("subtitle_field")
         thumb_field = panel_cfg.get("thumbnail_field")
-        fields = list(page_map.get("fields") or ())
-        for extra in (cat_field, label_field, subtitle_field, thumb_field):
+        fields = list(page_map.get("fields") or DEFAULT_FIELDS)
+        name_field = markers_cfg.get("name_field")
+        location_field = markers_cfg.get("location_field")
+        for extra in (
+            name_field,
+            location_field,
+            cat_field,
+            label_field,
+            subtitle_field,
+            thumb_field,
+        ):
             if extra and extra not in fields:
                 fields.append(extra)
-        fields = fields or None  # None = fall back to DEFAULT_FIELDS in geojson.py
 
-        fc = build_feature_collection(records, fields, lat_field, lng_field)
-        stem = _stem_from_html_path(html_path)
-        write_geojson(fc, output_dir, stem)
+        self._set_detail_path(_detail_page_path(config))
+        fc = build_feature_collection(records, fields, lat_field, lng_field, self._detail_url)
+        write_geojson(fc, output_dir, html_path)
 
     # ------------------------------------------------------------------
     # copy_plugin_assets — map.js/css + mask + overlays, recreated every build.

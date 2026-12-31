@@ -515,3 +515,84 @@ def test_register_data_urls_before_first_render(tmp_path):
     plugin._register_data_urls(map_cfg)
     exposed = plugin._runtime_map_config(map_cfg)
     assert exposed["mask"]["url"] == "/krizky-map/mask.geojson"
+
+
+# ---------------------------------------------------------------------------
+# pages in directories, detail links, column names
+# ---------------------------------------------------------------------------
+
+
+def _write(tmp_path, html_path, config, record=None, page_map=True, plugin=None):
+    (plugin or MapPlugin()).after_page_written(
+        page_cfg={"map": page_map},
+        html_path=html_path,
+        output_dir=tmp_path,
+        records=[{"latitude": 49.5, "longitude": 17.9, **(record or {"slug": "a"})}],
+        config=config,
+    )
+
+
+def _props(tmp_path, name):
+    fc = json.loads((tmp_path / "maps" / name).read_text(encoding="utf-8"))
+    return fc["features"][0]["properties"]
+
+
+@pytest.mark.parametrize(
+    ("html_path", "expected"),
+    [
+        ("/mista.html", "mista.geojson"),
+        ("/typ/hotel.html", "typ/hotel.geojson"),
+        ("/typ/hotel/", "typ/hotel/index.geojson"),
+        ("/typ/hotel/index.html", "typ/hotel/index.geojson"),
+        ("/typ/penzion/index.html", "typ/penzion/index.geojson"),
+    ],
+)
+def test_geojson_keeps_directories(tmp_path, html_path, expected):
+    _write(tmp_path, html_path, _config(), {"slug": html_path})
+    assert _props(tmp_path, expected)["slug"] == html_path
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (None, None),
+        ("/{{ record.slug }}.html", None),
+        ("/hotel/{{ record.slug }}/", "/hotel/aqua/"),
+        ("/{{ record.id }}.html", "/7.html"),
+    ],
+)
+def test_detail_url_in_geojson(tmp_path, path, expected):
+    """The address is stored only when map.js can't build it from the slug."""
+    config = _config()
+    if path:
+        config["site"]["pages"] = {"hotel": {"detail": True, "path": path}}
+    _write(tmp_path, "/x.html", config, {"slug": "aqua", "id": 7})
+    assert _props(tmp_path, "x.geojson").get("_url") == expected
+
+
+def test_detail_url_with_unsupported_path_warns_once(tmp_path, caplog):
+    config = _config()
+    path = "/{{ tables.typy[record.typ].slug }}/{{ record.slug }}.html"
+    config["site"]["pages"] = {"hotel": {"detail": True, "path": path}}
+    plugin = MapPlugin()
+    _write(tmp_path, "/x.html", config, plugin=plugin)
+    _write(tmp_path, "/y.html", config, plugin=plugin)
+    assert "_url" not in _props(tmp_path, "y.geojson")
+    assert caplog.text.count("can use only `record`") == 1
+
+
+def test_configured_name_and_location_columns(tmp_path):
+    markers = {"name_field": "title", "location_field": "town"}
+    config = _config({"markers": markers})
+    _write(tmp_path, "/x.html", config, {"slug": "a", "title": "Aqua", "town": "Brno"})
+    assert _props(tmp_path, "x.geojson") == {"slug": "a", "title": "Aqua", "town": "Brno"}
+    assert MapPlugin()._runtime_map_config({"markers": markers})["markers"].items() >= (
+        markers.items()
+    )
+    assert "name_field" not in MapPlugin()._runtime_map_config({})["markers"]
+
+
+def test_default_fields_are_kept_with_category_field(tmp_path):
+    config = _config({"markers": {"category_field": "typ_slug"}})
+    _write(tmp_path, "/x.html", config, {"slug": "a", "nazev": "A", "typ_slug": "t"})
+    assert _props(tmp_path, "x.geojson")["nazev"] == "A"

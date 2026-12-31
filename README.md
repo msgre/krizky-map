@@ -44,6 +44,11 @@ site:
       # Bez category_field všechny piny mají fallback ikonu (nebo žádnou).
       category_field: kategorie_slug
       icon_prefix: i-kategorie-
+      # Jména sloupců, pokud se jmenují jinak než v závorce:
+      # lat_field: lat               # (latitude)
+      # lng_field: lon               # (longitude)
+      # name_field: title            # (nazev nebo name), nadpis v popupu a panelu
+      # location_field: town         # (umisteni nebo location), umístění v panelu
       fallback_icon: i-mark
 
     # Cluster (jen v list a full módu)
@@ -136,7 +141,8 @@ pages:
   vsechna_mista:
     template: vsechna_mista.html
     map:
-      # Fields, které skončí v geojson properties (default: [slug, nazev, umisteni]).
+      # Fields, které skončí v geojson properties (default: [slug, nazev, umisteni, name, location]).
+      # Sloupce nastavené v site.map.markers, popup a panel se přidají samy.
       # Popup v map_list používá nazev a category. Panel v map_full navíc thumbnail_url.
       fields: [nazev, umisteni, thumbnail_url]
 
@@ -191,11 +197,12 @@ Když je stránka pod plugin `krizky-filters`, mapa se automaticky napojí na je
 
 ## Chování mapy
 
-- **Adresu geojsonu** si `map.js` odvodí z adresy stránky: `/kategorie-socha.html` → `/maps/kategorie-socha.geojson`. Na dalších stránkách výpisu (`/kategorie-socha-3.html`) zkusí nejdřív přesný název, protože slug může číslem končit, a po chybě 404 název bez čísla. Dotazu navíc se vyhnete, když makru předáte adresu přes `src=`.
+- **Adresu geojsonu** si `map.js` odvodí z adresy stránky: `/kategorie-socha.html` → `/maps/kategorie-socha.geojson`, `/typ/hotel/` → `/maps/typ/hotel/index.geojson`. Na dalších stránkách výpisu (`/kategorie-socha-3.html`) zkusí nejdřív přesný název, protože slug může číslem končit, a po chybě 404 název bez čísla. Dotazu navíc se vyhnete, když makru předáte adresu přes `src=`.
 - **Bounding box** se počítá SSR z aktuálních records a předává v `data-map-bounds` — mapa se hned inicializuje na správný view (žádné "skoky" po fetchi geojson).
 - **1 record**: `setView(lat, lng, 14)`. **0 records**: `default_center + default_zoom`.
 - **Cluster ikony** jsou barevně sladěny s `markers.color`, 3 velikosti podle počtu (`<10`, `<50`, `>=50`).
 - **Popup** v `map_detail` = název + kategorie. V `map_list` navíc odkaz „Otevřít detail".
+- **Odkaz na detail** vede na adresu ze stránky s `detail: true` (`path` smí používat jen `record`). Když se liší od `/<slug>.html`, je v geojsonu jako vlastnost `_url`.
 - **Side panel** v `map_full` = thumbnail + název + kategorie + odkaz. Na mobilu se panel scrolluje do view.
 - **Odkaz na místo v mapě** (jen `map_full`, `focus_from_url: true`): `<a href="{{ page_urls.mapa }}?id={{ record.slug }}&zoom=15">Zobrazit na velké mapě</a>`.
 - **Locate button** (jen `map_full`) = `navigator.geolocation` s markerem přesnosti.

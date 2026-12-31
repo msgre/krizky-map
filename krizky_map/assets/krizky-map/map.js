@@ -13,7 +13,12 @@
   'use strict';
 
   // Functions without DOM access, exposed for unit tests (tests/js).
-  globalThis.krizkyMapPure = { srcCandidates, fetchFirst, focusFromQuery };
+  globalThis.krizkyMapPure = {
+    srcCandidates,
+    fetchFirst,
+    focusFromQuery,
+    placeFromProps,
+  };
 
   document.querySelectorAll('[data-map-mode]').forEach(init);
 
@@ -52,18 +57,16 @@
   // Geojson URLs to try for a page path, in order:
   //   /kategorie-socha.html   → /maps/kategorie-socha.geojson
   //   /kategorie-socha-3.html → the same name first, then without the page number.
+  //   /typ/hotel/2/           → /maps/typ/hotel/2/index.geojson, then /maps/typ/hotel/index.geojson
   // The exact name goes first because a slug may end with a number (stitek-rok-1950).
   function srcCandidates(pathname) {
-    const stem = pathname
-      .split('/')
-      .pop()
-      .replace(/\.html?$/i, '');
-    if (!stem) {
-      return [];
-    }
-    const base = stem.replace(/-(?:[2-9]|[1-9]\d+)$/, '');
-    const stems = base && base !== stem ? [stem, base] : [stem];
-    return stems.map((s) => `/maps/${s}.geojson`);
+    const page = '(?:[2-9]|[1-9]\\d+)';
+    const stem = pathname.replace(/\/$/, '/index').replace(/\.html?$/i, '');
+    const base = stem
+      .replace(new RegExp(`/${page}/index$`), '/index')
+      .replace(new RegExp(`([^/])-${page}$`), '$1');
+    const stems = base === stem ? [stem] : [stem, base];
+    return stems.map((s) => `/maps${s}.geojson`);
   }
 
   // Place to open from the page query: `?id=<slug>&zoom=15` → { slug, zoom }.
@@ -74,6 +77,19 @@
       return null;
     }
     return { slug, zoom: parseInt(params.get('zoom'), 10) || 16 };
+  }
+
+  // Texts and the detail link of a place, from geojson properties. Column names come
+  // from site.map.markers; `_url` is set only when it differs from /<slug>.html.
+  function placeFromProps(props, cfg) {
+    const { name_field: nameField, location_field: locationField } = cfg.markers || {};
+    const subtitleField = cfg.popup && cfg.popup.subtitle_field;
+    return {
+      name: (nameField ? props[nameField] : props.name || props.nazev) || '',
+      location: (locationField ? props[locationField] : props.location || props.umisteni) || '',
+      subtitle: props.subtitle || (subtitleField ? props[subtitleField] : '') || '',
+      url: props._url || (props.slug ? `/${props.slug}.html` : ''),
+    };
   }
 
   // Load JSON from the first URL that has it; rejects with the last error.
@@ -115,7 +131,7 @@
     addOverlays(map, cfg);
 
     const marker = L.marker([lat, lng], { icon: buildIcon(cfg.markers, category) }).addTo(map);
-    marker.bindPopup(popupHtml({ nazev: name, subtitle }, cfg, { link: false }));
+    marker.bindPopup(popupHtml({ name, subtitle }));
     addTouchShield(map, cfg);
   }
 
@@ -290,7 +306,7 @@
             // List mode: bind popup once at construction time so Leaflet handles
             // toggle (open/close on click) itself — binding inside a click handler
             // would fight the built-in toggle and only work on first click.
-            m.bindPopup(popupHtml(props, cfg, { link: true }));
+            m.bindPopup(popupHtml(placeFromProps(props, cfg)));
             m.on('popupopen', () => {
               setActive(m);
             });
@@ -398,19 +414,14 @@
   // ------------------------------------------------------------------
   // Popup
   // ------------------------------------------------------------------
-  function popupHtml(props, cfg, opts) {
-    const link = opts && opts.link;
-    const name = escHtml(props.name || props.nazev || '');
-    // Subtitle: explicit props.subtitle (detail mode) → props[popup.subtitle_field] (list/full).
-    const subField = cfg.popup && cfg.popup.subtitle_field;
-    const subtitle = props.subtitle || (subField ? props[subField] : null);
+  function popupHtml({ name, subtitle, url }) {
     let out = '<div class="k-popup">';
-    out += `<div class="k-popup-name">${name}</div>`;
+    out += `<div class="k-popup-name">${escHtml(name)}</div>`;
     if (subtitle) {
       out += `<div class="k-popup-subtitle">${escHtml(subtitle)}</div>`;
     }
-    if (link && props.slug) {
-      out += `<a class="k-popup-link" href="/${escAttr(props.slug)}.html">Otevřít detail</a>`;
+    if (url) {
+      out += `<a class="k-popup-link" href="${escAttr(url)}">Otevřít detail</a>`;
     }
     out += '</div>';
     return out;
@@ -437,8 +448,7 @@
     if (!hooks.detail) {
       return;
     }
-    const name = escHtml(props.name || props.nazev || '');
-    const loc = escHtml(props.location || props.umisteni || '');
+    const place = placeFromProps(props, cfg);
     const labelField = cfg.markers.category_label_field || cfg.markers.category_field;
     const cat = props.category || (labelField ? props[labelField] : null);
     const thumb = buildThumb(props, cfg);
@@ -447,15 +457,15 @@
       const focalStyle = thumb.focal ? ` style="object-position:${escAttr(thumb.focal)}"` : '';
       html += `<div class="k-panel-thumb"><img src="${escAttr(thumb.src)}" alt=""${focalStyle}></div>`;
     }
-    if (loc) {
-      html += `<div class="k-panel-loc mono">${loc}</div>`;
+    if (place.location) {
+      html += `<div class="k-panel-loc mono">${escHtml(place.location)}</div>`;
     }
-    html += `<h3 class="k-panel-name">${name}</h3>`;
+    html += `<h3 class="k-panel-name">${escHtml(place.name)}</h3>`;
     if (cat) {
       html += `<p class="k-panel-cat muted">${escHtml(cat)}</p>`;
     }
-    if (props.slug) {
-      html += `<a class="k-panel-link" href="/${escAttr(props.slug)}.html">Otevřít detail</a>`;
+    if (place.url) {
+      html += `<a class="k-panel-link" href="${escAttr(place.url)}">Otevřít detail</a>`;
     }
     hooks.detail.innerHTML = html;
     hooks.detail.hidden = false;

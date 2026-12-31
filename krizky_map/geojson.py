@@ -5,7 +5,8 @@ Reads records with coordinate columns and produces a compact GeoJSON
 """
 
 import json
-from pathlib import Path
+from collections.abc import Callable
+from pathlib import Path, PurePosixPath
 
 # Fields that always end up in properties (they are the primary key + coords).
 _ALWAYS_FIELDS = ("slug",)
@@ -14,7 +15,7 @@ DEFAULT_LAT_FIELD = "latitude"
 DEFAULT_LNG_FIELD = "longitude"
 
 # Reasonable defaults for the popup / marker. User overrides via page.map.fields.
-DEFAULT_FIELDS = ["slug", "nazev", "umisteni"]
+DEFAULT_FIELDS = ["slug", "nazev", "umisteni", "name", "location"]
 
 
 def build_feature_collection(
@@ -22,6 +23,7 @@ def build_feature_collection(
     fields: list[str] | None,
     lat_field: str = DEFAULT_LAT_FIELD,
     lng_field: str = DEFAULT_LNG_FIELD,
+    detail_url: Callable[[dict], str | None] | None = None,
 ) -> dict:
     """Return a GeoJSON FeatureCollection with per-record properties.
 
@@ -32,6 +34,8 @@ def build_feature_collection(
         records: List of record dicts (typically from the main table).
         fields: Property fields to include per feature. Falsy = DEFAULT_FIELDS.
         lat_field / lng_field: Column names for coordinates.
+        detail_url: Returns the address of a record's detail page, or None for the
+            default /<slug>.html. The address is stored as the ``_url`` property.
 
     Returns:
         Dict shaped as a GeoJSON FeatureCollection with optional ``bbox``.
@@ -57,6 +61,8 @@ def build_feature_collection(
             continue
 
         props = {k: record.get(k) for k in prop_fields if k in record}
+        if detail_url and (url := detail_url(record)):
+            props["_url"] = url
         features.append(
             {
                 "type": "Feature",
@@ -98,9 +104,21 @@ def bounds_from_feature_collection(fc: dict) -> list[list[float]] | None:
     return [[min(lats), min(lngs)], [max(lats), max(lngs)]]
 
 
-def write_geojson(fc: dict, output_dir: Path, stem: str) -> Path:
-    """Write ``fc`` as compact JSON to ``<output_dir>/maps/<stem>.geojson``."""
-    dst = output_dir / "maps" / f"{stem}.geojson"
+def geojson_path(html_path: str) -> str:
+    """Return the path of a page's geojson, relative to the output directory.
+
+    Directories are kept, so pages in different directories don't share a file:
+    /mista.html → maps/mista.geojson, /typ/hotel/ → maps/typ/hotel/index.geojson.
+    ``srcCandidates`` in map.js derives the same path from the page address.
+    """
+    path = f"{html_path}index.html" if html_path.endswith("/") else html_path
+    p = PurePosixPath("maps") / path.lstrip("/")
+    return str(p.with_name(f"{p.stem}.geojson"))
+
+
+def write_geojson(fc: dict, output_dir: Path, html_path: str) -> Path:
+    """Write ``fc`` as compact JSON for the page at *html_path*, see geojson_path()."""
+    dst = output_dir / geojson_path(html_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text(
         json.dumps(fc, ensure_ascii=False, separators=(",", ":")),
