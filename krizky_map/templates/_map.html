@@ -67,7 +67,8 @@
 
    Parametry:
      records  – aktuální list záznamů (typicky filtered)
-     src      – URL geojsonu (default odvozeno z html_path stránky)
+     src      – URL geojsonu (default odvozeno z adresy stránky; na 2. a dalších
+                stránkách výpisu se nejdřív zkusí název i s číslem, viz README)
      height   – CSS výška (default "360px")
      cluster  – true/false, přebíjí globální default (default true)
 #}
@@ -122,5 +123,5 @@
 
 {# `_derive_map_src` byl odstraněn: nefungoval pro dynamic paths (např.
    `/{{ category.slug }}.html`), protože v SSR nemá rendered URL. JS to teď
-   řeší v runtime přes `window.location.pathname` (viz map.js::deriveSrc).
+   řeší v runtime přes `window.location.pathname` (viz map.js::srcCandidates).
    Šablona může stále dodat explicitní `src=…` a přebít default. #}

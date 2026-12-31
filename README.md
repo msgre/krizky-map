@@ -182,6 +182,7 @@ Když je stránka pod plugin `krizky-filters`, mapa se automaticky napojí na je
 
 ## Chování mapy
 
+- **Adresu geojsonu** si `map.js` odvodí z adresy stránky: `/kategorie-socha.html` → `/maps/kategorie-socha.geojson`. Na dalších stránkách výpisu (`/kategorie-socha-3.html`) zkusí nejdřív přesný název, protože slug může číslem končit, a po chybě 404 název bez čísla. Dotazu navíc se vyhnete, když makru předáte adresu přes `src=`.
 - **Bounding box** se počítá SSR z aktuálních records a předává v `data-map-bounds` — mapa se hned inicializuje na správný view (žádné "skoky" po fetchi geojson).
 - **1 record**: `setView(lat, lng, 14)`. **0 records**: `default_center + default_zoom`.
 - **Cluster ikony** jsou barevně sladěny s `markers.color`, 3 velikosti podle počtu (`<10`, `<50`, `>=50`).

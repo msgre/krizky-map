@@ -12,6 +12,9 @@
 (function () {
   'use strict';
 
+  // Functions without DOM access, exposed for unit tests (tests/js).
+  globalThis.krizkyMapPure = { srcCandidates, fetchFirst };
+
   document.querySelectorAll('[data-map-mode]').forEach(init);
 
   function init(el) {
@@ -46,13 +49,38 @@
     const b = safeJson(s);
     return b && b.length === 2 && b[0].length === 2 && b[1].length === 2 ? b : null;
   }
-  function deriveSrc() {
-    // /kategorie-socha.html → /maps/kategorie-socha.geojson
-    const stem = window.location.pathname
+  // Geojson URLs to try for a page path, in order:
+  //   /kategorie-socha.html   → /maps/kategorie-socha.geojson
+  //   /kategorie-socha-3.html → the same name first, then without the page number.
+  // The exact name goes first because a slug may end with a number (stitek-rok-1950).
+  function srcCandidates(pathname) {
+    const stem = pathname
       .split('/')
       .pop()
       .replace(/\.html?$/i, '');
-    return stem ? `/maps/${stem}.geojson` : '';
+    if (!stem) {
+      return [];
+    }
+    const base = stem.replace(/-(?:[2-9]|[1-9]\d+)$/, '');
+    const stems = base && base !== stem ? [stem, base] : [stem];
+    return stems.map((s) => `/maps/${s}.geojson`);
+  }
+
+  // Load JSON from the first URL that has it; rejects with the last error.
+  function fetchFirst(urls) {
+    return fetch(urls[0])
+      .then((r) => {
+        if (!r.ok) {
+          throw new Error(`HTTP ${r.status}`);
+        }
+        return r.json();
+      })
+      .catch((e) => {
+        if (urls.length > 1) {
+          return fetchFirst(urls.slice(1));
+        }
+        throw e;
+      });
   }
 
   // ------------------------------------------------------------------
@@ -87,8 +115,8 @@
     // Derive geojson URL from current pathname when template didn't set it —
     // works reliably for dynamic paths (e.g. /{{ category.slug }}.html) where
     // the SSR helper can't render the final stem.
-    const src = el.dataset.mapSrc || deriveSrc();
-    if (!src) {
+    const srcs = el.dataset.mapSrc ? [el.dataset.mapSrc] : srcCandidates(window.location.pathname);
+    if (!srcs.length) {
       console.warn('krizky-map: could not resolve geojson URL');
       return;
     }
@@ -184,10 +212,7 @@
       } // Only the latest one matters — filter re-computes on every change.
     });
 
-    fetch(src)
-      .then((r) => {
-        return r.json();
-      })
+    fetchFirst(srcs)
       .then((fc) => {
         (fc.features || []).forEach((f) => {
           const props = f.properties || {};
@@ -253,7 +278,7 @@
         }
       })
       .catch((e) => {
-        console.error(`krizky-map: failed to load ${src}`, e);
+        console.error(`krizky-map: failed to load ${srcs.join(', ')}`, e);
       });
   }
 
