@@ -235,15 +235,16 @@
     // an early event from krizky-filters (initial URL state) is captured even
     // when its JSON loads faster than ours. We queue the last event until
     // markers exist, then apply it.
-    const slugToMarker = {};
-    const slugToProps = {};
+    // No prototype: a slug from the URL may be `constructor` or `__proto__`.
+    const slugToMarker = Object.create(null);
+    const slugToProps = Object.create(null);
     const allSlugs = [];
     let markersReady = false;
     let pendingEvent = null;
 
     function applyEvent(e) {
       const recs = (e.detail && e.detail.filteredRecords) || [];
-      const visible = {};
+      const visible = Object.create(null);
       recs.forEach((r) => {
         if (r && r.slug) {
           visible[r.slug] = 1;
