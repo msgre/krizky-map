@@ -561,6 +561,8 @@
   // Filter apply
   // ------------------------------------------------------------------
   function applyFilter(layer, slugToMarker, allSlugs, visible) {
+    const added = [];
+    const removed = [];
     allSlugs.forEach((s) => {
       const m = slugToMarker[s];
       if (!m) {
@@ -569,11 +571,19 @@
       const shouldShow = visible[s];
       const has = layer.hasLayer(m);
       if (shouldShow && !has) {
-        layer.addLayer(m);
+        added.push(m);
       } else if (!shouldShow && has) {
-        layer.removeLayer(m);
+        removed.push(m);
       }
     });
+    if (layer.addLayers) {
+      // markercluster: adding one by one leaves a stray marker next to its cluster.
+      layer.removeLayers(removed);
+      layer.addLayers(added);
+    } else {
+      removed.forEach((m) => layer.removeLayer(m));
+      added.forEach((m) => layer.addLayer(m));
+    }
   }
 
   function fitVisible(map, slugToMarker, visible, cfg) {
