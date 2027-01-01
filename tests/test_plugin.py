@@ -6,7 +6,13 @@ import jinja2
 import pytest
 from krizky.markdown import mdtext_filter
 
-from krizky_map.plugin import MapPlugin, _label_field, _panel_config, _resolve_tile
+from krizky_map.plugin import (
+    _TILE_PRESETS,
+    MapPlugin,
+    _label_field,
+    _panel_config,
+    _resolve_tile,
+)
 
 # ---------------------------------------------------------------------------
 # _resolve_tile
@@ -17,6 +23,14 @@ def test_resolve_tile_default_osm():
     tile = _resolve_tile({})
     assert "openstreetmap.org" in tile["url"]
     assert tile["max_zoom"] == 19
+
+
+@pytest.mark.parametrize("provider", sorted(_TILE_PRESETS))
+def test_attribution_links_to_licence(provider):
+    """OSM and CARTO require a link, not just a name."""
+    attribution = _resolve_tile({"tile": {"provider": provider}})["attribution"]
+    assert '<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' in attribution
+    assert ("https://carto.com/attribution/" in attribution) == provider.startswith("cartodb")
 
 
 def test_resolve_tile_osm_hot():
@@ -94,6 +108,18 @@ def test_inject_body_end_emits_scripts_when_map_true():
     assert "leaflet.js" in html
     assert "markercluster.js" in html
     assert "/krizky-map/map.js" in html
+
+
+def test_detail_page_leaves_libraries_to_map_js():
+    """The map on a detail page loads when the visitor scrolls to it."""
+    plugin = MapPlugin()
+    page_cfg = {"map": True, "detail": True}
+    head = plugin.inject_head(page_cfg=page_cfg, config=_config())
+    assert "preconnect" not in head
+    assert "leaflet.css" in head
+    html = plugin.inject_body_end(page_cfg=page_cfg, config=_config())
+    assert html.count("<script") == 1
+    assert 'src="/krizky-map/map.js" data-leaflet-js="/assets/' in html
 
 
 def test_inject_body_end_none_without_leaflet_config():
@@ -357,20 +383,40 @@ def test_fit_on_filter_coerces_truthy_to_bool():
 
 def test_scroll_wheel_zoom_default_true():
     plugin = MapPlugin()
-    assert plugin._runtime_map_config({})["scroll_wheel_zoom"] is True
+    expected = {"detail": False, "list": True, "full": True}
+    assert plugin._runtime_map_config({})["scroll_wheel_zoom"] == expected
 
 
 def test_scroll_wheel_zoom_disabled():
     plugin = MapPlugin()
     cfg = plugin._runtime_map_config({"scroll_wheel_zoom": False})
-    assert cfg["scroll_wheel_zoom"] is False
+    assert cfg["scroll_wheel_zoom"] == {"detail": False, "list": False, "full": False}
 
 
 def test_scroll_wheel_zoom_coerces_falsy_to_bool():
     """YAML `scroll_wheel_zoom: no` nebo prázdná hodnota → False, ne řetězec."""
     plugin = MapPlugin()
-    assert plugin._runtime_map_config({"scroll_wheel_zoom": 0})["scroll_wheel_zoom"] is False
-    assert plugin._runtime_map_config({"scroll_wheel_zoom": ""})["scroll_wheel_zoom"] is False
+    off = {"detail": False, "list": False, "full": False}
+    assert plugin._runtime_map_config({"scroll_wheel_zoom": 0})["scroll_wheel_zoom"] == off
+    assert plugin._runtime_map_config({"scroll_wheel_zoom": ""})["scroll_wheel_zoom"] == off
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ({"list": False}, {"detail": False, "list": False, "full": True}),
+        ({"list": False, "full": True}, {"detail": False, "list": False, "full": True}),
+        ({"detail": True, "full": 0}, {"detail": True, "list": True, "full": False}),
+    ],
+)
+def test_scroll_wheel_zoom_per_map_kind(value, expected):
+    cfg = MapPlugin()._runtime_map_config({"scroll_wheel_zoom": value})
+    assert cfg["scroll_wheel_zoom"] == expected
+
+
+def test_scroll_wheel_zoom_unknown_kind_warns(caplog):
+    MapPlugin()._runtime_map_config({"scroll_wheel_zoom": {"map_list": False}})
+    assert "map_list" in caplog.text
 
 
 @pytest.mark.parametrize("key", ["touch_shield", "focus_from_url"])

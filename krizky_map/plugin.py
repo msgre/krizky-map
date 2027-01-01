@@ -27,11 +27,18 @@ _PLUGIN_DIR = Path(__file__).parent
 _PLUGIN_TEMPLATES = _PLUGIN_DIR / "templates"
 _PLUGIN_ASSETS = _PLUGIN_DIR / "assets"
 
+# The credit has to link to the licence, see https://osmfoundation.org/wiki/Licence/Attribution_Guidelines
+# and https://carto.com/attributions.
+_OSM_CREDIT = (
+    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+)
+_CARTO_CREDIT = '&copy; <a href="https://carto.com/attribution/">CARTO</a>'
+
 # Tile provider presets. Users can override via `tile.url` + `tile.attribution`.
 _TILE_PRESETS: dict[str, dict] = {
     "osm": {
         "url": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-        "attribution": "&copy; OpenStreetMap contributors",
+        "attribution": _OSM_CREDIT,
         "subdomains": ["a", "b", "c"],
         "preconnect": [
             "https://a.tile.openstreetmap.org",
@@ -41,19 +48,19 @@ _TILE_PRESETS: dict[str, dict] = {
     },
     "osm-hot": {
         "url": "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
-        "attribution": "&copy; OpenStreetMap contributors, Humanitarian OSM Team",
+        "attribution": f"{_OSM_CREDIT}, Humanitarian OSM Team",
         "subdomains": ["a", "b", "c"],
         "preconnect": ["https://a.tile.openstreetmap.fr", "https://b.tile.openstreetmap.fr"],
     },
     "cartodb-positron": {
         "url": "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-        "attribution": "&copy; OpenStreetMap contributors &copy; CARTO",
+        "attribution": f"{_OSM_CREDIT}, {_CARTO_CREDIT}",
         "subdomains": ["a", "b", "c", "d"],
         "preconnect": ["https://a.basemaps.cartocdn.com", "https://b.basemaps.cartocdn.com"],
     },
     "cartodb-voyager": {
         "url": "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-        "attribution": "&copy; OpenStreetMap contributors &copy; CARTO",
+        "attribution": f"{_OSM_CREDIT}, {_CARTO_CREDIT}",
         "subdomains": ["a", "b", "c", "d"],
         "preconnect": ["https://a.basemaps.cartocdn.com", "https://b.basemaps.cartocdn.com"],
     },
@@ -68,6 +75,27 @@ def _resolve_tile(map_cfg: dict) -> dict:
     merged = {**preset, **{k: v for k, v in tile_cfg.items() if v is not None}}
     merged.setdefault("max_zoom", 19)
     return merged
+
+
+# Kinds of maps (data-map-mode) and whether the mouse wheel zooms them by default.
+_WHEEL_ZOOM_DEFAULTS = {"detail": False, "list": True, "full": True}
+
+
+def _scroll_wheel_zoom(value: object) -> dict[str, bool]:
+    """Return the wheel zoom setting for every kind of map.
+
+    A single value applies to map_list and map_full; map_detail can be turned on only
+    by a mapping, e.g. ``{list: false, full: true}``. Kinds left out keep their default.
+    """
+    if not isinstance(value, dict):
+        return {"detail": False, "list": bool(value), "full": bool(value)}
+    if unknown := [str(k) for k in value if k not in _WHEEL_ZOOM_DEFAULTS]:
+        _log.warning(
+            "Unknown keys in site.map.scroll_wheel_zoom: %s (use %s)",
+            ", ".join(unknown),
+            ", ".join(_WHEEL_ZOOM_DEFAULTS),
+        )
+    return {mode: bool(value.get(mode, d)) for mode, d in _WHEEL_ZOOM_DEFAULTS.items()}
 
 
 def _page_map_cfg(page_cfg: dict) -> dict | None:
@@ -121,8 +149,9 @@ class MapPlugin:
 
     Hooks:
     - prepare_jinja2_environment: adds plugin templates + `map_config` global
-    - inject_head: preconnect + Leaflet CSS + map.css for pages with `map:` cfg
-    - inject_body_end: Leaflet JS + markercluster JS + map.js for pages with `map:` cfg
+    - inject_head: preconnect (not on detail pages) + Leaflet CSS + map.css for pages with `map:` cfg
+    - inject_body_end: Leaflet JS + markercluster JS + map.js for pages with `map:` cfg;
+      on detail pages only map.js, which loads the libraries when they are needed
     - copy_plugin_assets: recreates <output>/krizky-map/ (map.js, map.css, mask, overlays)
     - after_page_written: generates <output>/maps/<page path>.geojson for non-detail pages
     """
@@ -259,9 +288,8 @@ class MapPlugin:
             # `krizky-filters:update` (including the initial URL-driven filter).
             # Default false = view stays put on filter changes.
             "fit_on_filter": bool(map_cfg.get("fit_on_filter", False)),
-            # Zoom kolečkem myši v map_list a map_full. False = kolečko scrolluje
-            # stránku (mapa ve výpisu ho pak nezachytí). map_detail ho má vždy vypnutý.
-            "scroll_wheel_zoom": bool(map_cfg.get("scroll_wheel_zoom", True)),
+            # {detail, list, full}: False = kolečko scrolluje stránku, mapa ho nezachytí.
+            "scroll_wheel_zoom": _scroll_wheel_zoom(map_cfg.get("scroll_wheel_zoom", True)),
             # map_list + map_detail on touch screens: page scrolls over the map until
             # the visitor taps it.
             "touch_shield": bool(map_cfg.get("touch_shield", False)),
@@ -291,8 +319,10 @@ class MapPlugin:
         tile = _resolve_tile(site_map)
         parts: list[str] = []
 
-        for host in tile.get("preconnect", []) or []:
-            parts.append(f'<link rel="preconnect" href="{host}">')
+        # The map on a detail page loads only after scrolling to it, often never.
+        if not page_cfg.get("detail"):
+            for host in tile.get("preconnect", []) or []:
+                parts.append(f'<link rel="preconnect" href="{host}">')
 
         leaflet_css = (site_map.get("leaflet", {}) or {}).get("css")
         cluster_css = (site_map.get("markercluster", {}) or {}).get("css")
@@ -318,6 +348,12 @@ class MapPlugin:
         if not leaflet_js:
             _log.warning("site.map.leaflet.js is not configured; map will not work")
             return None
+        if page_cfg.get("detail"):
+            # map.js loads the libraries when the visitor scrolls to the map.
+            attrs = f' data-leaflet-js="{leaflet_js}"'
+            if cluster_js:
+                attrs += f' data-markercluster-js="{cluster_js}"'
+            return f'<script src="/krizky-map/map.js"{attrs} defer></script>\n'
         parts.append(f'<script src="{leaflet_js}" defer></script>')
         if cluster_js:
             parts.append(f'<script src="{cluster_js}" defer></script>')

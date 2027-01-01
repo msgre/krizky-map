@@ -114,6 +114,13 @@
   background: var(--surface, #faf8f3);
 }
 
+/* — tisk: bez dorolování se mapa na detailu nestihne načíst, prázdná se netiskne — */
+@media print {
+  .krizky-map-detail:not(.k-map-loaded) {
+    display: none;
+  }
+}
+
 /* — marker: kapka nebo kruh + ikona uvnitř — */
 .k-marker .k-marker-wrap {
   position: relative;

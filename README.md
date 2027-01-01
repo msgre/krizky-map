@@ -31,7 +31,7 @@ site:
       provider: osm
       # nebo custom:
       # url: https://tiles.example.com/{z}/{x}/{y}.png
-      # attribution: '&copy; ...'
+      # attribution: '&copy; <a href="…">…</a>'
       # subdomains: [a, b, c]
       max_zoom: 19
 
@@ -99,10 +99,14 @@ site:
     # zůstává view stabilní. 0 viditelných markerů = view se nemění.
     fit_on_filter: false
 
-    # Volitelné: zoom kolečkem myši v map_list a map_full (default true).
-    # false = kolečko scrolluje stránku a mapa ho nezachytí, zoom jen tlačítky
-    # nebo dvojklikem. map_detail má zoom kolečkem vypnutý vždy.
-    scroll_wheel_zoom: true
+    # Volitelné: zoom kolečkem myši podle druhu mapy. false = kolečko scrolluje
+    # stránku a mapa ho nezachytí, zoom jen tlačítky nebo dvojklikem.
+    # Vynechaný druh má hodnotu z tohoto příkladu (výchozí nastavení).
+    # Jedna hodnota (`scroll_wheel_zoom: false`) platí pro list i full, detail je vypnutý.
+    scroll_wheel_zoom:
+      detail: false
+      list: true
+      full: true
 
     # Volitelné: na dotykových obrazovkách překryje map_list a map_detail vrstva
     # „Klepněte pro ovládání mapy“ (default false). Do klepnutí jde přes mapu
@@ -200,6 +204,8 @@ Když je stránka pod plugin `krizky-filters`, mapa se automaticky napojí na je
 - **Adresu geojsonu** si `map.js` odvodí z adresy stránky: `/kategorie-socha.html` → `/maps/kategorie-socha.geojson`, `/typ/hotel/` → `/maps/typ/hotel/index.geojson`. Na dalších stránkách výpisu (`/kategorie-socha-3.html`) zkusí nejdřív přesný název, protože slug může číslem končit, a po chybě 404 název bez čísla. Dotazu navíc se vyhnete, když makru předáte adresu přes `src=`.
 - **Bounding box** se počítá SSR z aktuálních records a předává v `data-map-bounds` — mapa se hned inicializuje na správný view (žádné "skoky" po fetchi geojson).
 - **1 record**: `setView(lat, lng, 14)`. **0 records**: `default_center + default_zoom`.
+- **`map_detail` se načte až při dorolování** (200 px předem), i s Leafletem a dlaždicemi. Stránka s `detail: true` proto nemá v HTML `<script>` s Leafletem, jeho adresu dostane `map.js` v `data-leaflet-js`. Vlastní skript na detailu nemůže počítat s tím, že `L` už existuje. Prohlížeč bez `IntersectionObserver` načte mapu hned. Tisk načtení spustí taky. Když dlaždice nedorazí včas (Chrome čeká asi 2 s), mapa se nevytiskne.
+- **Autoři mapových podkladů** jsou v rohu mapy s odkazem na licenci ([OpenStreetMap](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines), [CARTO](https://carto.com/attributions)). Vlastní `tile.attribution` musí odkaz obsahovat taky.
 - **Cluster ikony** jsou barevně sladěny s `markers.color`, 3 velikosti podle počtu (`<10`, `<50`, `>=50`).
 - **Popup** v `map_detail` = název + kategorie. V `map_list` navíc odkaz „Otevřít detail".
 - **Odkaz na detail** vede na adresu ze stránky s `detail: true` (`path` smí používat jen `record`). Když se liší od `/<slug>.html`, je v geojsonu jako vlastnost `_url`.

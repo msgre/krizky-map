@@ -5,6 +5,9 @@
  *   list   — fetch geojson, cluster, popup with name + category + detail link.
  *   full   — fetch geojson, cluster, side panel, optional locate button.
  *
+ * The detail map starts when the visitor scrolls near it. On detail pages the plugin
+ * leaves out the Leaflet <script> and passes its address in data-leaflet-js instead.
+ *
  * Bez cross-plugin závislosti — filter integration je opt-in (událost
  * `krizky-filters:update` a poslední stav ve `window.krizkyFilters`); pokud
  * filter není přítomen, mapa zobrazí vše.
@@ -20,14 +23,72 @@
     focusFromQuery,
     placeFromProps,
     watchFilters,
+    whenNear,
   };
 
-  document.querySelectorAll('[data-map-mode]').forEach(init);
+  const { leafletJs, markerclusterJs } =
+    (document.currentScript && document.currentScript.dataset) || {};
+  const loadedScripts = Object.create(null);
+
+  document.querySelectorAll('[data-map-mode]').forEach((el) => {
+    if (el.dataset.mapMode === 'detail') {
+      whenNear(el, () => start(el, [leafletJs]));
+    } else {
+      start(el, [leafletJs, markerclusterJs]);
+    }
+  });
+
+  // Init the map, after loading the libraries the page doesn't have yet.
+  function start(el, scripts) {
+    if (typeof L !== 'undefined' || !leafletJs) {
+      init(el);
+      return;
+    }
+    scripts
+      .filter(Boolean)
+      .reduce((done, src) => done.then(() => loadScript(src)), Promise.resolve())
+      .catch((e) => console.error(`krizky-map: ${e.message}`))
+      .then(() => init(el));
+  }
+
+  function loadScript(src) {
+    loadedScripts[src] ||= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`failed to load ${src}`));
+      document.head.appendChild(script);
+    });
+    return loadedScripts[src];
+  }
+
+  // Call `run` once, when `el` gets near the viewport or the page is being printed.
+  function whenNear(el, run) {
+    if (!globalThis.IntersectionObserver) {
+      run();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          finish();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    function finish() {
+      observer.disconnect();
+      globalThis.removeEventListener('beforeprint', finish);
+      run();
+    }
+    globalThis.addEventListener('beforeprint', finish);
+    observer.observe(el);
+  }
 
   function init(el) {
     if (typeof L === 'undefined') {
       console.error(
-        'krizky-map: Leaflet not loaded. Check that <script src="…leaflet.js"> resolves and site.map.leaflet.js in config is correct.'
+        'krizky-map: Leaflet not loaded. Check that site.map.leaflet.js in config is correct and the file exists.'
       );
       return;
     }
@@ -137,14 +198,25 @@
     const category = el.dataset.mapCategory || '';
     const subtitle = el.dataset.mapSubtitle || '';
 
-    const map = L.map(el, { scrollWheelZoom: false }).setView([lat, lng], zoom);
-    addTile(map, cfg);
+    const map = L.map(el, {
+      scrollWheelZoom: wheelZoom(cfg, 'detail'),
+      fadeAnimation: false, // a page being printed would catch the tiles still transparent
+    }).setView([lat, lng], zoom);
+    const tiles = addTile(map, cfg);
+    if (tiles) {
+      tiles.once('load', () => el.classList.add('k-map-loaded')); // for printing, see map.css
+    }
     addMask(map, cfg);
     addOverlays(map, cfg);
 
     const marker = L.marker([lat, lng], { icon: buildIcon(cfg.markers, category) }).addTo(map);
     marker.bindPopup(popupHtml({ name, subtitle }));
     addTouchShield(map, cfg);
+  }
+
+  // `scroll_wheel_zoom` has a value for every mode: {detail, list, full}.
+  function wheelZoom(cfg, mode) {
+    return Boolean(cfg.scroll_wheel_zoom && cfg.scroll_wheel_zoom[mode]);
   }
 
   // On touch screens a map inside a page swallows the scroll gesture. The shield
@@ -193,7 +265,7 @@
       cfg = Object.assign({}, cfg, { fit_padding: padOverride });
     }
 
-    const map = L.map(el, { scrollWheelZoom: cfg.scroll_wheel_zoom !== false });
+    const map = L.map(el, { scrollWheelZoom: wheelZoom(cfg, mode) });
     if (initialBounds) {
       map.fitBounds(initialBounds, fitOpts(cfg, 12));
     } else {
@@ -227,6 +299,9 @@
       }
       clearActive();
       activeMarker = m;
+      highlight(m);
+    }
+    function highlight(m) {
       const elm = m.getElement && m.getElement();
       if (elm) {
         elm.classList.add('k-marker-active');
@@ -306,6 +381,12 @@
           const slug = props.slug;
           const m = L.marker([lat, lng], {
             icon: buildIcon(cfg.markers, props[cfg.markers.category_field]),
+          });
+          // A marker that left the view or joined a cluster comes back with a new element.
+          m.on('add', () => {
+            if (activeMarker === m) {
+              highlight(m);
+            }
           });
           if (panelHooks) {
             // Full mode: side panel replaces popup.
@@ -617,9 +698,9 @@
   function addTile(map, cfg) {
     const t = cfg.tile || {};
     if (!t.url) {
-      return;
+      return null;
     }
-    L.tileLayer(t.url, {
+    return L.tileLayer(t.url, {
       attribution: t.attribution || '',
       subdomains: t.subdomains && t.subdomains.length ? t.subdomains : 'abc',
       maxZoom: t.max_zoom || 19,
