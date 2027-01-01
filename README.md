@@ -31,8 +31,8 @@ site:
       provider: osm
       # nebo custom:
       # url: https://tiles.example.com/{z}/{x}/{y}.png
-      # attribution: '&copy; ...'
-      # subdomains: [a, b, c]
+      # attribution: '&copy; <a href="…">…</a>'
+      # subdomains: [a, b, c]           # když je v url {s}, výchozí jsou a, b, c
       max_zoom: 19
 
     # Vzhled markeru
@@ -44,6 +44,11 @@ site:
       # Bez category_field všechny piny mají fallback ikonu (nebo žádnou).
       category_field: kategorie_slug
       icon_prefix: i-kategorie-
+      # Jména sloupců, pokud se jmenují jinak než v závorce:
+      # lat_field: lat               # (latitude)
+      # lng_field: lon               # (longitude)
+      # name_field: title            # (nazev nebo name), nadpis v popupu a panelu
+      # location_field: town         # (umisteni nebo location), umístění v panelu
       fallback_icon: i-mark
 
     # Cluster (jen v list a full módu)
@@ -94,10 +99,23 @@ site:
     # zůstává view stabilní. 0 viditelných markerů = view se nemění.
     fit_on_filter: false
 
-    # Volitelné: zoom kolečkem myši v map_list a map_full (default true).
-    # false = kolečko scrolluje stránku a mapa ho nezachytí, zoom jen tlačítky
-    # nebo dvojklikem. map_detail má zoom kolečkem vypnutý vždy.
-    scroll_wheel_zoom: true
+    # Volitelné: zoom kolečkem myši podle druhu mapy. false = kolečko scrolluje
+    # stránku a mapa ho nezachytí, zoom jen tlačítky nebo dvojklikem.
+    # Vynechaný druh má hodnotu z tohoto příkladu (výchozí nastavení).
+    # Jedna hodnota (`scroll_wheel_zoom: false`) platí pro list i full, detail je vypnutý.
+    scroll_wheel_zoom:
+      detail: false
+      list: true
+      full: true
+
+    # Volitelné: na dotykových obrazovkách překryje map_list a map_detail vrstva
+    # „Klepněte pro ovládání mapy“ (default false). Do klepnutí jde přes mapu
+    # rolovat stránku, bez vrstvy gesto zachytí mapa.
+    touch_shield: false
+
+    # Volitelné: map_full přiblíží místo z adresy a otevře ho v panelu (default false).
+    # Tvar: /mapa.html?id=<slug>&zoom=15. Bez zoom se použije 16, neznámé id se ignoruje.
+    focus_from_url: false
 
     # Padding v pixelech pro fitBounds — CSS shorthand: [top, right, bottom, left].
     # Asymetrické hodnoty posouvají obsah v mapě (např. [30, 30, 120, 30] posune
@@ -127,7 +145,8 @@ pages:
   vsechna_mista:
     template: vsechna_mista.html
     map:
-      # Fields, které skončí v geojson properties (default: [slug, nazev, umisteni]).
+      # Fields, které skončí v geojson properties (default: [slug, nazev, umisteni, name, location]).
+      # Sloupce nastavené v site.map.markers, popup a panel se přidají samy.
       # Popup v map_list používá nazev a category. Panel v map_full navíc thumbnail_url.
       fields: [nazev, umisteni, thumbnail_url]
 
@@ -182,13 +201,19 @@ Když je stránka pod plugin `krizky-filters`, mapa se automaticky napojí na je
 
 ## Chování mapy
 
+- **Adresu geojsonu** si `map.js` odvodí z adresy stránky: `/kategorie-socha.html` → `/maps/kategorie-socha.geojson`, `/typ/hotel/` → `/maps/typ/hotel/index.geojson`. Na dalších stránkách výpisu (`/kategorie-socha-3.html`) zkusí nejdřív přesný název, protože slug může číslem končit, a po chybě 404 název bez čísla. Dotazu navíc se vyhnete, když makru předáte adresu přes `src=`.
 - **Bounding box** se počítá SSR z aktuálních records a předává v `data-map-bounds` — mapa se hned inicializuje na správný view (žádné "skoky" po fetchi geojson).
 - **1 record**: `setView(lat, lng, 14)`. **0 records**: `default_center + default_zoom`.
+- **`map_detail` se načte až při dorolování** (200 px předem), i s Leafletem a dlaždicemi. Stránka s `detail: true` proto nemá v HTML `<script>` s Leafletem, jeho adresu dostane `map.js` v `data-leaflet-js`. Vlastní skript na detailu nemůže počítat s tím, že `L` už existuje. Prohlížeč bez `IntersectionObserver` načte mapu hned. Tisk načtení spustí taky. Když dlaždice nedorazí včas (Chrome čeká asi 2 s), mapa se nevytiskne.
+- **Autoři mapových podkladů** jsou v rohu mapy s odkazem na licenci ([OpenStreetMap](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines), [CARTO](https://carto.com/attributions)). Vlastní `tile.attribution` musí odkaz obsahovat taky.
 - **Cluster ikony** jsou barevně sladěny s `markers.color`, 3 velikosti podle počtu (`<10`, `<50`, `>=50`).
 - **Popup** v `map_detail` = název + kategorie. V `map_list` navíc odkaz „Otevřít detail".
+- **Odkaz na detail** vede na adresu ze stránky s `detail: true` (`path` smí používat jen `record`). Když se liší od `/<slug>.html`, je v geojsonu jako vlastnost `_url`.
 - **Side panel** v `map_full` = thumbnail + název + kategorie + odkaz. Na mobilu se panel scrolluje do view.
+- **Odkaz na místo v mapě** (jen `map_full`, `focus_from_url: true`): `<a href="{{ page_urls.mapa }}?id={{ record.slug }}&zoom=15">Zobrazit na velké mapě</a>`.
 - **Locate button** (jen `map_full`) = `navigator.geolocation` s markerem přesnosti.
-- **Filter integration**: mapa poslouchá `krizky-filters:update`, filtruje své features podle `slug`. Nezávislé — funguje i bez filter pluginu.
+- **Filter integration**: mapa poslouchá `krizky-filters:update`, filtruje své features podle `slug`. Nezávislé — funguje i bez filter pluginu. Stav, který filtry zveřejnily dřív, než se mapa spustila, si přečte z `window.krizkyFilters.lastUpdate`.
+- **Sloupec `slug`** je pro propojení nutný. Bez něj mapa na filtry nereaguje a `?id=` žádné místo nenajde, mapa i popup jinak fungují. `slug` musí být i ve `filters.fields` stránky.
 
 ## Výstupní assety
 

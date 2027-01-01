@@ -3,27 +3,25 @@
 import pytest
 from jinja2 import ChoiceLoader, Environment, FileSystemLoader
 
-from krizky_map.geojson import bounds_from_feature_collection, build_feature_collection
-from krizky_map.plugin import _PLUGIN_TEMPLATES, MapPlugin
+from krizky_map.plugin import MapPlugin
+
+
+def _env(map_cfg: dict) -> Environment:
+    e = Environment(loader=ChoiceLoader([FileSystemLoader("templates")]), autoescape=True)
+    MapPlugin().prepare_jinja2_environment(e, {"site": {"map": map_cfg}}, None)
+    e.globals["page_urls"] = {"vsechna_mista": "/vsechna-mista.html", "mapa": "/mapa.html"}
+    e.globals["page_name"] = "vsechna_mista"
+    return e
 
 
 @pytest.fixture
 def env():
-    e = Environment(
-        loader=ChoiceLoader([FileSystemLoader(str(_PLUGIN_TEMPLATES))]), autoescape=True
+    return _env(
+        {
+            "markers": {"category_field": "kategorie_slug", "icon_prefix": "i-kategorie-"},
+            "popup": {"subtitle_field": "umisteni"},
+        }
     )
-    plugin = MapPlugin()
-    map_cfg = {
-        "markers": {"category_field": "kategorie_slug", "icon_prefix": "i-kategorie-"},
-        "popup": {"subtitle_field": "umisteni"},
-    }
-    e.globals["map_config"] = plugin._runtime_map_config(map_cfg)
-    e.globals["map_bounds"] = lambda rs: bounds_from_feature_collection(
-        build_feature_collection(rs or [], None)
-    )
-    e.globals["page_urls"] = {"vsechna_mista": "/vsechna-mista.html", "mapa": "/mapa.html"}
-    e.globals["page_name"] = "vsechna_mista"
-    return e
 
 
 # ---------------------------------------------------------------------------
@@ -209,3 +207,34 @@ def test_noscript_fallback_present(env):
     out = tmpl.render()
     assert "<noscript>" in out
     assert "JavaScript" in out
+
+
+# ---------------------------------------------------------------------------
+# column names from site.map.markers
+# ---------------------------------------------------------------------------
+
+
+def test_map_detail_uses_configured_columns():
+    env = _env({"markers": {"lat_field": "lat", "lng_field": "lon", "name_field": "title"}})
+    tpl = env.from_string("{% from '_map.html' import map_detail %}{{ map_detail(record) }}")
+    html = tpl.render(record={"title": "Aqua", "nazev": "jiné", "lat": 49.5, "lon": 17.9})
+    assert 'data-map-lat="49.5"' in html
+    assert 'data-map-lng="17.9"' in html
+    assert 'data-map-name="Aqua"' in html
+
+
+def test_map_detail_parameters_win_over_config():
+    env = _env({"markers": {"lat_field": "lat", "lng_field": "lon"}})
+    tpl = env.from_string(
+        "{% from '_map.html' import map_detail %}"
+        "{{ map_detail(record, lat_field='y', lng_field='x', name_field='popis') }}"
+    )
+    html = tpl.render(record={"lat": 1, "lon": 2, "y": 49.5, "x": 17.9, "popis": "Tady"})
+    assert 'data-map-lat="49.5"' in html
+    assert 'data-map-name="Tady"' in html
+
+
+def test_map_detail_name_column(env):
+    tpl = env.from_string("{% from '_map.html' import map_detail %}{{ map_detail(record) }}")
+    html = tpl.render(record={"name": "Cross", "latitude": 49.5, "longitude": 17.9})
+    assert 'data-map-name="Cross"' in html

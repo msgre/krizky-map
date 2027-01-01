@@ -74,7 +74,7 @@ def test_build_feature_collection_always_includes_slug():
 
 
 def test_build_feature_collection_default_fields_when_none():
-    records = [{"slug": "a", "nazev": "X", "umisteni": "Y", "latitude": 49.5, "longitude": 17.9}]
+    records = [{**dict.fromkeys(DEFAULT_FIELDS, "x"), "latitude": 49.5, "longitude": 17.9}]
     fc = build_feature_collection(records, None)
     props = fc["features"][0]["properties"]
     for k in DEFAULT_FIELDS:
@@ -143,7 +143,7 @@ def test_bounds_none_for_empty():
 
 def test_write_geojson_creates_maps_dir(tmp_path):
     fc = {"type": "FeatureCollection", "features": []}
-    dst = write_geojson(fc, tmp_path, "vsechna-mista")
+    dst = write_geojson(fc, tmp_path, "/vsechna-mista.html")
     assert dst == tmp_path / "maps" / "vsechna-mista.geojson"
     assert json.loads(dst.read_text(encoding="utf-8")) == fc
 
@@ -160,7 +160,7 @@ def test_write_geojson_compact_output(tmp_path):
             },
         ],
     }
-    dst = write_geojson(fc, tmp_path, "x")
+    dst = write_geojson(fc, tmp_path, "/x.html")
     raw = dst.read_text(encoding="utf-8")
     assert "\n" not in raw
     assert ", " not in raw

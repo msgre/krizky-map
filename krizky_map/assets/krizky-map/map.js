@@ -5,19 +5,90 @@
  *   list   — fetch geojson, cluster, popup with name + category + detail link.
  *   full   — fetch geojson, cluster, side panel, optional locate button.
  *
- * Bez cross-plugin závislosti — filter integration je opt-in (listen na
- * `krizky-filters:update`); pokud filter není přítomen, mapa zobrazí vše.
+ * The detail map starts when the visitor scrolls near it. On detail pages the plugin
+ * leaves out the Leaflet <script> and passes its address in data-leaflet-js instead.
+ *
+ * Bez cross-plugin závislosti — filter integration je opt-in (událost
+ * `krizky-filters:update` a poslední stav ve `window.krizkyFilters`); pokud
+ * filter není přítomen, mapa zobrazí vše.
  */
 /* global L */
 (function () {
   'use strict';
 
-  document.querySelectorAll('[data-map-mode]').forEach(init);
+  // Functions without DOM access, exposed for unit tests (tests/js).
+  globalThis.krizkyMapPure = {
+    srcCandidates,
+    fetchFirst,
+    focusFromQuery,
+    placeFromProps,
+    watchFilters,
+    whenNear,
+  };
+
+  const { leafletJs, markerclusterJs } =
+    (document.currentScript && document.currentScript.dataset) || {};
+  const loadedScripts = Object.create(null);
+
+  document.querySelectorAll('[data-map-mode]').forEach((el) => {
+    if (el.dataset.mapMode === 'detail') {
+      whenNear(el, () => start(el, [leafletJs]));
+    } else {
+      start(el, [leafletJs, markerclusterJs]);
+    }
+  });
+
+  // Init the map, after loading the libraries the page doesn't have yet.
+  function start(el, scripts) {
+    if (typeof L !== 'undefined' || !leafletJs) {
+      init(el);
+      return;
+    }
+    scripts
+      .filter(Boolean)
+      .reduce((done, src) => done.then(() => loadScript(src)), Promise.resolve())
+      .catch((e) => console.error(`krizky-map: ${e.message}`))
+      .then(() => init(el));
+  }
+
+  function loadScript(src) {
+    loadedScripts[src] ||= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error(`failed to load ${src}`));
+      document.head.appendChild(script);
+    });
+    return loadedScripts[src];
+  }
+
+  // Call `run` once, when `el` gets near the viewport or the page is being printed.
+  function whenNear(el, run) {
+    if (!globalThis.IntersectionObserver) {
+      run();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          finish();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    function finish() {
+      observer.disconnect();
+      globalThis.removeEventListener('beforeprint', finish);
+      run();
+    }
+    globalThis.addEventListener('beforeprint', finish);
+    observer.observe(el);
+  }
 
   function init(el) {
     if (typeof L === 'undefined') {
       console.error(
-        'krizky-map: Leaflet not loaded. Check that <script src="…leaflet.js"> resolves and site.map.leaflet.js in config is correct.'
+        'krizky-map: Leaflet not loaded. Check that site.map.leaflet.js in config is correct and the file exists.'
       );
       return;
     }
@@ -46,13 +117,69 @@
     const b = safeJson(s);
     return b && b.length === 2 && b[0].length === 2 && b[1].length === 2 ? b : null;
   }
-  function deriveSrc() {
-    // /kategorie-socha.html → /maps/kategorie-socha.geojson
-    const stem = window.location.pathname
-      .split('/')
-      .pop()
-      .replace(/\.html?$/i, '');
-    return stem ? `/maps/${stem}.geojson` : '';
+  // Geojson URLs to try for a page path, in order:
+  //   /kategorie-socha.html   → /maps/kategorie-socha.geojson
+  //   /kategorie-socha-3.html → the same name first, then without the page number.
+  //   /typ/hotel/2/           → /maps/typ/hotel/2/index.geojson, then /maps/typ/hotel/index.geojson
+  // The exact name goes first because a slug may end with a number (stitek-rok-1950).
+  function srcCandidates(pathname) {
+    const page = '(?:[2-9]|[1-9]\\d+)';
+    const stem = pathname.replace(/\/$/, '/index').replace(/\.html?$/i, '');
+    const base = stem
+      .replace(new RegExp(`/${page}/index$`), '/index')
+      .replace(new RegExp(`([^/])-${page}$`), '$1');
+    const stems = base === stem ? [stem] : [stem, base];
+    return stems.map((s) => `/maps${s}.geojson`);
+  }
+
+  // Place to open from the page query: `?id=<slug>&zoom=15` → { slug, zoom }.
+  function focusFromQuery(search) {
+    const params = new URLSearchParams(search);
+    const slug = params.get('id');
+    if (!slug) {
+      return null;
+    }
+    return { slug, zoom: parseInt(params.get('zoom'), 10) || 16 };
+  }
+
+  // Texts and the detail link of a place, from geojson properties. Column names come
+  // from site.map.markers; `_url` is set only when it differs from /<slug>.html.
+  function placeFromProps(props, cfg) {
+    const { name_field: nameField, location_field: locationField } = cfg.markers || {};
+    const subtitleField = cfg.popup && cfg.popup.subtitle_field;
+    return {
+      name: (nameField ? props[nameField] : props.name || props.nazev) || '',
+      location: (locationField ? props[locationField] : props.location || props.umisteni) || '',
+      subtitle: props.subtitle || (subtitleField ? props[subtitleField] : '') || '',
+      url: props._url || (props.slug ? `/${props.slug}.html` : ''),
+    };
+  }
+
+  // Call `onUpdate` with every state of krizky-filters, including the one published
+  // before this script started. Older versions of krizky-filters send only the event.
+  function watchFilters(onUpdate) {
+    document.addEventListener('krizky-filters:update', (e) => onUpdate(e.detail || {}));
+    const { lastUpdate } = globalThis.krizkyFilters || {};
+    if (lastUpdate) {
+      onUpdate(lastUpdate);
+    }
+  }
+
+  // Load JSON from the first URL that has it; rejects with the last error.
+  function fetchFirst(urls) {
+    return fetch(urls[0])
+      .then((r) => {
+        if (!r.ok) {
+          throw new Error(`HTTP ${r.status}`);
+        }
+        return r.json();
+      })
+      .catch((e) => {
+        if (urls.length > 1) {
+          return fetchFirst(urls.slice(1));
+        }
+        throw e;
+      });
   }
 
   // ------------------------------------------------------------------
@@ -71,13 +198,48 @@
     const category = el.dataset.mapCategory || '';
     const subtitle = el.dataset.mapSubtitle || '';
 
-    const map = L.map(el, { scrollWheelZoom: false }).setView([lat, lng], zoom);
-    addTile(map, cfg);
+    const map = L.map(el, {
+      scrollWheelZoom: wheelZoom(cfg, 'detail'),
+      fadeAnimation: false, // a page being printed would catch the tiles still transparent
+    }).setView([lat, lng], zoom);
+    const tiles = addTile(map, cfg);
+    if (tiles) {
+      tiles.once('load', () => el.classList.add('k-map-loaded')); // for printing, see map.css
+    }
     addMask(map, cfg);
     addOverlays(map, cfg);
 
     const marker = L.marker([lat, lng], { icon: buildIcon(cfg.markers, category) }).addTo(map);
-    marker.bindPopup(popupHtml({ nazev: name, subtitle }, cfg, { link: false }));
+    marker.bindPopup(popupHtml({ name, subtitle }));
+    addTouchShield(map, cfg);
+  }
+
+  // `scroll_wheel_zoom` has a value for every mode: {detail, list, full}.
+  function wheelZoom(cfg, mode) {
+    return Boolean(cfg.scroll_wheel_zoom && cfg.scroll_wheel_zoom[mode]);
+  }
+
+  // On touch screens a map inside a page swallows the scroll gesture. The shield
+  // lets the page scroll and hands control to the map on tap (opt-in).
+  function addTouchShield(map, cfg) {
+    if (!cfg.touch_shield || !window.matchMedia('(pointer:coarse)').matches) {
+      return;
+    }
+    // Leaflet sets `touch-action: none` for active handlers, that would block
+    // scrolling even over the shield.
+    const handlers = [map.dragging, map.touchZoom].filter(Boolean);
+    handlers.forEach((h) => h.disable());
+
+    const shield = document.createElement('button');
+    shield.type = 'button';
+    shield.className = 'k-map-shield';
+    shield.innerHTML = '<span class="k-map-shield-hint">Klepněte pro ovládání mapy</span>';
+    shield.addEventListener('click', (e) => {
+      e.stopPropagation();
+      shield.remove();
+      handlers.forEach((h) => h.enable());
+    });
+    map.getContainer().appendChild(shield);
   }
 
   // ------------------------------------------------------------------
@@ -87,8 +249,8 @@
     // Derive geojson URL from current pathname when template didn't set it —
     // works reliably for dynamic paths (e.g. /{{ category.slug }}.html) where
     // the SSR helper can't render the final stem.
-    const src = el.dataset.mapSrc || deriveSrc();
-    if (!src) {
+    const srcs = el.dataset.mapSrc ? [el.dataset.mapSrc] : srcCandidates(window.location.pathname);
+    if (!srcs.length) {
       console.warn('krizky-map: could not resolve geojson URL');
       return;
     }
@@ -103,7 +265,7 @@
       cfg = Object.assign({}, cfg, { fit_padding: padOverride });
     }
 
-    const map = L.map(el, { scrollWheelZoom: cfg.scroll_wheel_zoom !== false });
+    const map = L.map(el, { scrollWheelZoom: wheelZoom(cfg, mode) });
     if (initialBounds) {
       map.fitBounds(initialBounds, fitOpts(cfg, 12));
     } else {
@@ -116,6 +278,10 @@
 
     const layerGroup = wantCluster ? L.markerClusterGroup(clusterOpts(cfg)) : L.layerGroup();
     map.addLayer(layerGroup);
+
+    if (mode === 'list') {
+      addTouchShield(map, cfg);
+    }
 
     // Full-mode side panel (optional).
     const panelHooks = mode === 'full' ? findPanelHooks(el) : null;
@@ -133,6 +299,9 @@
       }
       clearActive();
       activeMarker = m;
+      highlight(m);
+    }
+    function highlight(m) {
       const elm = m.getElement && m.getElement();
       if (elm) {
         elm.classList.add('k-marker-active');
@@ -149,18 +318,18 @@
       activeMarker = null;
     }
 
-    // Filter integration: listener must be registered BEFORE fetch so that
-    // an early event from krizky-filters (initial URL state) is captured even
-    // when its JSON loads faster than ours. We queue the last event until
-    // markers exist, then apply it.
-    const slugToMarker = {};
+    // Filter integration: the first state (initial URL) may come before our geojson.
+    // We keep the last one until markers exist, then apply it.
+    // No prototype: a slug from the URL may be `constructor` or `__proto__`.
+    const slugToMarker = Object.create(null);
+    const slugToProps = Object.create(null);
     const allSlugs = [];
     let markersReady = false;
-    let pendingEvent = null;
+    let pendingUpdate = null;
 
-    function applyEvent(e) {
-      const recs = (e.detail && e.detail.filteredRecords) || [];
-      const visible = {};
+    function applyUpdate(update) {
+      const recs = update.filteredRecords || [];
+      const visible = Object.create(null);
       recs.forEach((r) => {
         if (r && r.slug) {
           visible[r.slug] = 1;
@@ -176,18 +345,30 @@
       }
     }
 
-    document.addEventListener('krizky-filters:update', (e) => {
-      if (markersReady) {
-        applyEvent(e);
+    // Zoom to one place and open it in the panel, as if its marker was clicked.
+    function focusMarker(focus) {
+      const m = slugToMarker[focus.slug];
+      const show = () => {
+        setActive(m);
+        fillPanel(panelHooks, slugToProps[focus.slug], cfg);
+      };
+      map.setView(m.getLatLng(), Math.min(focus.zoom, map.getMaxZoom()), { animate: false });
+      if (wantCluster) {
+        layerGroup.zoomToShowLayer(m, show); // the marker may still be inside a cluster
       } else {
-        pendingEvent = e;
+        show();
+      }
+    }
+
+    watchFilters((update) => {
+      if (markersReady) {
+        applyUpdate(update);
+      } else {
+        pendingUpdate = update;
       } // Only the latest one matters — filter re-computes on every change.
     });
 
-    fetch(src)
-      .then((r) => {
-        return r.json();
-      })
+    fetchFirst(srcs)
       .then((fc) => {
         (fc.features || []).forEach((f) => {
           const props = f.properties || {};
@@ -201,6 +382,12 @@
           const m = L.marker([lat, lng], {
             icon: buildIcon(cfg.markers, props[cfg.markers.category_field]),
           });
+          // A marker that left the view or joined a cluster comes back with a new element.
+          m.on('add', () => {
+            if (activeMarker === m) {
+              highlight(m);
+            }
+          });
           if (panelHooks) {
             // Full mode: side panel replaces popup.
             m.on('click', () => {
@@ -211,7 +398,7 @@
             // List mode: bind popup once at construction time so Leaflet handles
             // toggle (open/close on click) itself — binding inside a click handler
             // would fight the built-in toggle and only work on first click.
-            m.bindPopup(popupHtml(props, cfg, { link: true }));
+            m.bindPopup(popupHtml(placeFromProps(props, cfg)));
             m.on('popupopen', () => {
               setActive(m);
             });
@@ -224,6 +411,7 @@
           layerGroup.addLayer(m);
           if (slug) {
             slugToMarker[slug] = m;
+            slugToProps[slug] = props;
             allSlugs.push(slug);
           }
         });
@@ -247,13 +435,18 @@
           );
         }
         markersReady = true;
-        if (pendingEvent) {
-          applyEvent(pendingEvent);
-          pendingEvent = null;
+        if (pendingUpdate) {
+          applyUpdate(pendingUpdate);
+          pendingUpdate = null;
+        }
+        const focus =
+          panelHooks && cfg.focus_from_url ? focusFromQuery(window.location.search) : null;
+        if (focus && slugToMarker[focus.slug]) {
+          focusMarker(focus);
         }
       })
       .catch((e) => {
-        console.error(`krizky-map: failed to load ${src}`, e);
+        console.error(`krizky-map: failed to load ${srcs.join(', ')}`, e);
       });
   }
 
@@ -313,19 +506,14 @@
   // ------------------------------------------------------------------
   // Popup
   // ------------------------------------------------------------------
-  function popupHtml(props, cfg, opts) {
-    const link = opts && opts.link;
-    const name = escHtml(props.name || props.nazev || '');
-    // Subtitle: explicit props.subtitle (detail mode) → props[popup.subtitle_field] (list/full).
-    const subField = cfg.popup && cfg.popup.subtitle_field;
-    const subtitle = props.subtitle || (subField ? props[subField] : null);
+  function popupHtml({ name, subtitle, url }) {
     let out = '<div class="k-popup">';
-    out += `<div class="k-popup-name">${name}</div>`;
+    out += `<div class="k-popup-name">${escHtml(name)}</div>`;
     if (subtitle) {
       out += `<div class="k-popup-subtitle">${escHtml(subtitle)}</div>`;
     }
-    if (link && props.slug) {
-      out += `<a class="k-popup-link" href="/${escAttr(props.slug)}.html">Otevřít detail</a>`;
+    if (url) {
+      out += `<a class="k-popup-link" href="${escAttr(url)}">Otevřít detail</a>`;
     }
     out += '</div>';
     return out;
@@ -352,8 +540,7 @@
     if (!hooks.detail) {
       return;
     }
-    const name = escHtml(props.name || props.nazev || '');
-    const loc = escHtml(props.location || props.umisteni || '');
+    const place = placeFromProps(props, cfg);
     const labelField = cfg.markers.category_label_field || cfg.markers.category_field;
     const cat = props.category || (labelField ? props[labelField] : null);
     const thumb = buildThumb(props, cfg);
@@ -362,15 +549,15 @@
       const focalStyle = thumb.focal ? ` style="object-position:${escAttr(thumb.focal)}"` : '';
       html += `<div class="k-panel-thumb"><img src="${escAttr(thumb.src)}" alt=""${focalStyle}></div>`;
     }
-    if (loc) {
-      html += `<div class="k-panel-loc mono">${loc}</div>`;
+    if (place.location) {
+      html += `<div class="k-panel-loc mono">${escHtml(place.location)}</div>`;
     }
-    html += `<h3 class="k-panel-name">${name}</h3>`;
+    html += `<h3 class="k-panel-name">${escHtml(place.name)}</h3>`;
     if (cat) {
       html += `<p class="k-panel-cat muted">${escHtml(cat)}</p>`;
     }
-    if (props.slug) {
-      html += `<a class="k-panel-link" href="/${escAttr(props.slug)}.html">Otevřít detail</a>`;
+    if (place.url) {
+      html += `<a class="k-panel-link" href="${escAttr(place.url)}">Otevřít detail</a>`;
     }
     hooks.detail.innerHTML = html;
     hooks.detail.hidden = false;
@@ -378,7 +565,7 @@
       hooks.hint.hidden = true;
     }
     if (window.matchMedia('(pointer:coarse)').matches && hooks.panel) {
-      hooks.panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      hooks.panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }
 
@@ -455,6 +642,8 @@
   // Filter apply
   // ------------------------------------------------------------------
   function applyFilter(layer, slugToMarker, allSlugs, visible) {
+    const added = [];
+    const removed = [];
     allSlugs.forEach((s) => {
       const m = slugToMarker[s];
       if (!m) {
@@ -463,11 +652,19 @@
       const shouldShow = visible[s];
       const has = layer.hasLayer(m);
       if (shouldShow && !has) {
-        layer.addLayer(m);
+        added.push(m);
       } else if (!shouldShow && has) {
-        layer.removeLayer(m);
+        removed.push(m);
       }
     });
+    if (layer.addLayers) {
+      // markercluster: adding one by one leaves a stray marker next to its cluster.
+      layer.removeLayers(removed);
+      layer.addLayers(added);
+    } else {
+      removed.forEach((m) => layer.removeLayer(m));
+      added.forEach((m) => layer.addLayer(m));
+    }
   }
 
   function fitVisible(map, slugToMarker, visible, cfg) {
@@ -501,9 +698,9 @@
   function addTile(map, cfg) {
     const t = cfg.tile || {};
     if (!t.url) {
-      return;
+      return null;
     }
-    L.tileLayer(t.url, {
+    return L.tileLayer(t.url, {
       attribution: t.attribution || '',
       subdomains: t.subdomains && t.subdomains.length ? t.subdomains : 'abc',
       maxZoom: t.max_zoom || 19,
