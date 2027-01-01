@@ -55,8 +55,8 @@ wheels = [
 
 [[package]]
 name = "krizky"
-version = "0.2.0"
-source = { git = "https://github.com/msgre/krizky.git#e32694e3fcb393f21ed47c89752f8073de91badb" }
+version = "0.3.0"
+source = { git = "https://github.com/msgre/krizky.git#9acc36086a1538fc0cf7e8c184b3f5d22e2a4d87" }
 dependencies = [
     { name = "click" },
     { name = "jinja2" },
