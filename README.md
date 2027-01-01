@@ -32,7 +32,7 @@ site:
       # nebo custom:
       # url: https://tiles.example.com/{z}/{x}/{y}.png
       # attribution: '&copy; <a href="…">…</a>'
-      # subdomains: [a, b, c]
+      # subdomains: [a, b, c]           # když je v url {s}, výchozí jsou a, b, c
       max_zoom: 19
 
     # Vzhled markeru

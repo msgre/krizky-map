@@ -37,14 +37,10 @@ _CARTO_CREDIT = '&copy; <a href="https://carto.com/attribution/">CARTO</a>'
 # Tile provider presets. Users can override via `tile.url` + `tile.attribution`.
 _TILE_PRESETS: dict[str, dict] = {
     "osm": {
-        "url": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        # Exactly this address, see https://operations.osmfoundation.org/policies/tiles/
+        "url": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         "attribution": _OSM_CREDIT,
-        "subdomains": ["a", "b", "c"],
-        "preconnect": [
-            "https://a.tile.openstreetmap.org",
-            "https://b.tile.openstreetmap.org",
-            "https://c.tile.openstreetmap.org",
-        ],
+        "preconnect": ["https://tile.openstreetmap.org"],
     },
     "osm-hot": {
         "url": "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",

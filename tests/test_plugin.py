@@ -33,6 +33,22 @@ def test_attribution_links_to_licence(provider):
     assert ("https://carto.com/attribution/" in attribution) == provider.startswith("cartodb")
 
 
+def test_osm_tile_url_follows_usage_policy():
+    """https://operations.osmfoundation.org/policies/tiles/ requires this exact address."""
+    tile = _resolve_tile({})
+    assert tile["url"] == "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    assert tile["preconnect"] == ["https://tile.openstreetmap.org"]
+
+
+def test_custom_tile_url_with_subdomains():
+    url = "https://{s}.tiles.example.com/{z}/{x}/{y}.png"
+    tile = MapPlugin()._runtime_map_config({"tile": {"url": url, "subdomains": ["x", "y"]}})["tile"]
+    assert (tile["url"], tile["subdomains"]) == (url, ["x", "y"])
+    # Without a list, map.js uses a, b, c.
+    tile = MapPlugin()._runtime_map_config({"tile": {"url": url}})["tile"]
+    assert (tile["url"], tile["subdomains"]) == (url, [])
+
+
 def test_resolve_tile_osm_hot():
     tile = _resolve_tile({"tile": {"provider": "osm-hot"}})
     assert "tile.openstreetmap.fr" in tile["url"]
